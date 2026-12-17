@@ -86,3 +86,11 @@ Open **Accounts & Roles** for the registered-account directory and role dashboar
 The production app includes install controls, mobile icons, an offline reconnect page and update notices. Read `docs/ACCOUNT-ONBOARDING.md` for setup, authorization boundaries and acceptance-test limits.
 
 Reference-screen additions, routes and verification: [UI integration notes](docs/UI-REFERENCE-INTEGRATION.md).
+
+## Dark dispatch overview and live road tracking
+
+The provider cargo overview now groups authorized KPI totals, shipment activity, GPS preview, recent shipments, fleet status and alerts. The previous quotation, cargo and fleet workflows remain available. The shipment list and overview open `/provider/shipments/:shipmentId/tracking`, with driver/vehicle details, saved timeline and route controls. Role and tool visibility continue to use the existing shell and Supabase RLS. The legacy view and dedicated fleet-only workspace are retained.
+
+To enable in-app road directions, configure `VITE_ROAD_ROUTING_URL` with an HTTPS OSRM-compatible service base URL that your organization trusts and that permits browser CORS. The service must support the driving route API with GeoJSON geometry and steps. No live service or GPS coordinates are fabricated by the application. First create an active route in **Routes** with origin and destination names matching the shipment, and save ordered coordinate-bearing route stops in **Route Stops**. Open shipment live tracking, select the saved route, and click **Calculate road directions**. The app sends only route coordinates to that configured service after the opt-in; it recalculates as real GPS positions change. The planned route uses ordered stops; the remaining route uses the last recorded GPS to the final stop. These are driving estimates, not a guarantee of traffic, vehicle restrictions or delivery time. Existing external navigation remains available. Fuel consumption, actual speed and distance traveled are not currently stored by this schema and are not invented.
+
+`npm run test:road-routing` tests road-service response validation, endpoint security, and failure handling with a mocked service. `npm run build` checks TypeScript and the production bundle. Authenticated hosted GPS updates and directions require a configured backend and routing service for end-to-end verification.
