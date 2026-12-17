@@ -9,13 +9,14 @@
     "test:db": "node tests/database.mjs",
     "test:saas": "node tests/saas-database.mjs",
     "test:operations": "node tests/operations.mjs",
-    "test": "npm run test:db && npm run test:saas && npm run test:operations && npm run test:owner && npm run test:accounts && npm run test:pwa && npm run test:offline",
+    "test": "npm run test:db && npm run test:saas && npm run test:operations && npm run test:owner && npm run test:accounts && npm run test:pwa && npm run test:offline && npm run test:road-routing",
     "dev:seed": "node scripts/seed-development.mjs",
     "test:hosted": "node tests/hosted-e2e.mjs",
     "test:owner": "node tests/account-owner.mjs",
     "test:accounts": "node tests/account-management.mjs",
     "test:pwa": "node tests/pwa.mjs",
-    "test:offline": "node tests/offline.mjs"
+    "test:offline": "node tests/offline.mjs",
+    "test:road-routing": "node tests/road-routing.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.6",
