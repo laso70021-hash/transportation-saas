@@ -83,6 +83,26 @@ try {
   await login(companyAdmin);await query("select sl_create_booking_shipment($1,50000,'Box',null)",[accepted]);
   await login(platform);await assert.rejects(query('select sl_cancel_booking($1,$2)',[accepted,'Cannot cancel after shipment creation']));
   check((await query('select status from sl_bookings where id=$1',[accepted])).rows[0].status==='shipment_created','Shipment creation locks the booking against later cancellation');
+  const journey=(await query('select id,tracking_number from sl_shipments where booking_id=$1',[accepted])).rows[0];
+  const stops=[{name:'A',latitude:1,longitude:1},{name:'B',latitude:2,longitude:2}];
+  const savePlan=(values,previous=null)=>query('select sl_plan_shipment($1,$2::jsonb,$3)',[journey.id,JSON.stringify(values),previous]);
+  await login(companyAdmin);
+  await assert.rejects(savePlan([{...stops[0],latitude:91},stops[1]]));
+  await savePlan(stops);
+  const revision=(await query('select updated_at::text from sl_shipment_plans')).rows[0].updated_at;
+  await savePlan([stops[0],{name:'Stop',latitude:1.4,longitude:1.5},stops[1]],revision);
+  await assert.rejects(savePlan(stops,revision));
+  await query('insert into sl_location_updates(workspace_id,shipment_id,latitude,longitude) values($1,$2,1.4,1.5)',[a,journey.id]);
+  await login(customer);
+  check((await query('select * from sl_shipment_plans where shipment_id=$1',[journey.id])).rows[0].stops.length===3,'Customer reads the itinerary for the authorized shipment');
+  check((await query('select * from sl_shipments where tracking_number=$1',[journey.tracking_number])).rows[0].latitude===1.4,'Recorded GPS reaches the tracked shipment');
+  await assert.rejects(savePlan(stops,revision),/unavailable/);
+  await login(otherAdmin);
+  await assert.rejects(savePlan(stops,revision),/unavailable/);
+  check(!(await query('select * from sl_shipment_plans')).rows.length,'Other company cannot access the itinerary');
+  await login(outsider);
+  check(!(await query('select * from sl_shipments where tracking_number=$1',[journey.tracking_number])).rows.length,'Knowing a tracking number grants no access');
+  await login(platform);
 
   const features={freight:true,last_mile:true,warehousing:false,vehicle_only:true,with_driver:true,dispatch:true};
   await login(platform);await query('select sl_request_service_change($1,$2,$3)',[a,features,'Enable fleet services']);

@@ -9,7 +9,9 @@
     "test:db": "node tests/database.mjs",
     "test:saas": "node tests/saas-database.mjs",
     "test:operations": "node tests/operations.mjs",
-    "test": "npm run test:db && npm run test:saas && npm run test:operations && npm run test:owner && npm run test:accounts && npm run test:pwa && npm run test:offline",
+    "test": "npm run test:journey && npm run test:db && npm run test:saas && npm run test:operations && npm run test:owner && npm run test:accounts && npm run test:pwa && npm run test:offline",
+    "test:journey": "node --test tests/journey.mjs",
+    "test:tracking": "node tests/tracking-browser.mjs",
     "dev:seed": "node scripts/seed-development.mjs",
     "test:hosted": "node tests/hosted-e2e.mjs",
     "test:owner": "node tests/account-owner.mjs",
@@ -18,6 +20,7 @@
     "test:offline": "node tests/offline.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
     "@hookform/resolvers": "7.0.6",
     "@radix-ui/react-slot": "1.5.0",
     "@react-pdf/renderer": "4.9.0",
@@ -46,6 +49,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "fake-indexeddb": "^6.2.8",
+    "playwright-core": "^1.66.0",
     "supabase": "3.1.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",

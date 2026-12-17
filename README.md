@@ -13,9 +13,17 @@ npm ci
 npm run dev
 ```
 
-Open Vite's displayed URL. `/connect` accepts the existing Supabase URL and publishable key, including local `http://127.0.0.1:54321`. Without a backend, the application shows connection/sign-in states and does not invent operational records.
+Open Vite's displayed URL. Without a backend, the application shows connection or sign-in states. The client requires a reachable Supabase project. The historical hosted configuration above may be out of date.
 
-Environment configuration is optional for browser connection settings. When used, copy `.env.example` to `.env.local` and enter only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. `VITE_SUPABASE_ANON_KEY` remains compatible. Never use a service-role/secret key in any `VITE_` variable.
+Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for the intended project. `VITE_SUPABASE_ANON_KEY` remains compatible. Never use a service-role or secret key in any `VITE_` variable. Restart Vite after changing configuration.
+
+## Shipment dashboards and live tracking
+
+Search by tracking number in the header, select a package on the customer dashboard, or open a shared `/tracking?code=…` link. Shared links require sign-in. The database determines which shipments each account may read. The operations dashboard measures on-time delivery using delivered shipments with both an ETA and a delivery event. Revenue uses gross revenue ledger entries visible to the account.
+
+For saved stops, apply the ordered migrations through [shipment route plans](supabase/migrations/20261217000100_shipment_route_plans.sql) to a compatible database. Older SQL bundles omit this migration. Until then, GPS and shipment history remain available and route editing stays hidden. Authorized company administrators, operators and dispatchers can open **Edit Route** on an open shipment, enter verified coordinates and import intermediate stops from an existing company route. A reroute from a GPS fix previews the remaining journey without changing the saved plan.
+
+Set `VITE_ROAD_ROUTING_URL` only for an approved OSRM-compatible HTTPS service that permits browser requests. The browser sends waypoint coordinates to that service, including the selected fix when rerouting. MapLibre requests street tiles from OpenStreetMap. With no routing service, missing coordinates or unsupported transport modes, the app leaves road geometry unavailable. GPS distance and speed use successive samples. ETA uses the last fix within 150 metres of the route. A missing stop arrival or departure stays unrecorded. Tracking details poll every 15 seconds alongside existing Realtime invalidation.
 
 ## Local Supabase development
 
@@ -68,6 +76,8 @@ See `docs/SECURITY.md` and `docs/API-WORKFLOWS.md`. The optional `supabase/funct
 npm run build
 npm test
 ```
+
+`npm test` includes routing calculations and database access checks. With Chrome installed, run `npm run test:tracking` for isolated browser checks. This uses test-only Supabase responses and writes screenshots under `.development/tracking-tests`. Set `TEST_OSRM` to a test routing service base URL to also exercise real road geometry using public Berlin coordinates. Browser checks use local ports 5297 and 5298.
 
 `test:db` retains the original linked-record suite; `test:saas` runs 26 previous SaaS assertions; `test:operations` runs 39 additional SQL assertions. These use PGlite and a minimal Auth/Storage schema contract; they do not implement or prove the actual Supabase services. The separately named `test:hosted` script currently targets **localhost only**, and records real Auth/API results once local Supabase is running.
 
