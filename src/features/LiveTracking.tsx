@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { LiveStatus } from '../components/LiveStatus'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   Check,
@@ -272,17 +273,21 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
     [reroute, replan] = useState<{ fix: Fix; next: number }>()
   const { itinerary: plan, vehicle, driver, booking, fixes, order, events, proof, plate, task } = j
   const last = fixes.at(-1),
-    position = last?.point || point(s)
-  const stops = reroute
-    ? [
-        {
-          name: 'GPS · ' + dateTime(new Date(reroute.fix.time).toISOString()),
-          longitude: reroute.fix.point[0],
-          latitude: reroute.fix.point[1],
-        },
-        ...plan.stops.slice(reroute.next),
-      ]
-    : plan.stops
+    position = last?.point
+  useEffect(() => {
+    if (!last) replan(undefined)
+  }, [!!last])
+  const stops =
+    reroute && last
+      ? [
+          {
+            name: 'GPS · ' + dateTime(new Date(reroute.fix.time).toISOString()),
+            longitude: reroute.fix.point[0],
+            latitude: reroute.fix.point[1],
+          },
+          ...plan.stops.slice(reroute.next),
+        ]
+      : plan.stops
   const road = useRoad(s, stops),
     route = road.route
   const match = route && last ? progress(route, last.point) : undefined
@@ -312,11 +317,7 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
     !closed(s) &&
     plan.available
   const destination = stops.at(-1)
-  const link =
-    destination && isRoad(s.mode)
-      ? 'https://www.google.com/maps/dir/?api=1&destination=' +
-        encodeURIComponent(destination.latitude + ',' + destination.longitude)
-      : ''
+  const link = destination && isRoad(s.mode) && route ? '#directions' : ''
   const docs = proof ? <ProofViewer proof={proof} /> : <p>Proof of delivery · {missing}</p>
   const map = (
     <JourneyMap
@@ -354,6 +355,7 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
       <section className="panel customer-detail">
         <div className="section-title">
           <h2>Shipment Details</h2>
+          <LiveStatus journey={j} />
           <button onClick={close} aria-label="Close shipment details">
             <X size={18} />
           </button>
@@ -392,9 +394,17 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
         <h1>Live Tracking</h1>
         <div className="inline-tools">
           {link && (
-            <a href={link} target="_blank" rel="noreferrer" className="ui-button outline">
+            <a
+              href={link}
+              onClick={() =>
+                document
+                  .querySelectorAll<HTMLDetailsElement>('.journey-layout details.route-leg')
+                  .forEach((n) => (n.open = true))
+              }
+              className="ui-button outline"
+            >
               <Navigation size={14} />
-              Navigate to destination
+              Driving directions
             </a>
           )}
           <Actions s={s} j={j} />
@@ -408,7 +418,7 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
               {fmt(s.origin)} → {fmt(s.destination)}
             </b>
             <small>
-              Vehicle · {plate || missing} &nbsp; Last GPS · {gpsTime}
+              <LiveStatus journey={j} /> · {plate || 'Vehicle unavailable'}
             </small>
           </div>
         </div>
@@ -448,10 +458,10 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
             last &&
             plan.stops.length > 1 &&
             isRoad(s.mode) &&
-            import.meta.env.VITE_ROAD_ROUTING_URL &&
+            (import.meta.env.VITE_MAPBOX_TOKEN || import.meta.env.VITE_ROAD_ROUTING_URL) &&
             !road.reason && (
               <select
-                aria-label="Reroute from recorded GPS"
+                aria-label="Reroute from live GPS"
                 value=""
                 onChange={(e) => {
                   if (e.target.value) {
@@ -476,7 +486,7 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
           {route && last && !match && <span>GPS is off the planned route.</span>}
           {road.reason &&
             stops.length > 1 &&
-            import.meta.env.VITE_ROAD_ROUTING_URL &&
+            (import.meta.env.VITE_MAPBOX_TOKEN || import.meta.env.VITE_ROAD_ROUTING_URL) &&
             road.reason !== 'Calculating route…' &&
             /road/i.test(String(s.mode)) && (
               <Button variant="outline" onClick={() => void road.refresh()}>
@@ -550,12 +560,12 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
                   : 'Route planning is unavailable for this database.'}
               </p>
             )}
-            <h3>Route segments {reroute ? '· GPS reroute preview' : ''}</h3>
+            <h3 id="directions">Route segments {reroute ? '· GPS reroute preview' : ''}</h3>
             {route ? (
               route.legs.map((l, i) => {
                 const before = route.legs.slice(0, i).reduce((a, v) => a + v.distance, 0)
                 return (
-                  <details key={i}>
+                  <details className="route-leg" key={i}>
                     <summary>
                       {stops[i].name} → {stops[i + 1].name} · {km(l.distance)} · {duration(l.duration)} ·{' '}
                       {match && l.distance
@@ -613,22 +623,32 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
             )}
             {tab === 'Performance' && (
               <p>
-                Distance and average speed use the gaps between {fixes.length} recorded GPS samples. Remaining
+                Distance and average speed use the gaps between {fixes.length} live GPS samples. Remaining
                 time uses the closest point on the road route at the last update. Driving estimates exclude
-                traffic and stop time.
+                stop time.
               </p>
             )}
             {tab === 'Logs' && (
               <>
                 <History events={events} />
                 <details>
-                  <summary>GPS history · {fixes.length}</summary>
+                  <summary>GPS history · latest samples · {fixes.length}</summary>
                   {fixes.map((f) => (
                     <p key={f.time}>
                       {dateTime(new Date(f.time).toISOString())} · {f.point[1]}, {f.point[0]}
                     </p>
                   ))}
                 </details>
+                {j.recorded.length > 0 && (
+                  <details>
+                    <summary>Previously recorded locations · {j.recorded.length}</summary>
+                    {j.recorded.map((f) => (
+                      <p key={f.time}>
+                        {dateTime(new Date(f.time).toISOString())} · {f.point[1]}, {f.point[0]}
+                      </p>
+                    ))}
+                  </details>
+                )}
               </>
             )}
             {tab === 'Documents' && docs}
@@ -640,7 +660,7 @@ function JourneyContent({ s, j, close }: { s: Row; j: Journey; close?: () => voi
                 </div>
               ))}
             </div>
-            <small>Calculated from recorded GPS samples and the selected route.</small>
+            <small>Calculated from live GPS samples and the selected route.</small>
           </section>
         </div>
         <div>

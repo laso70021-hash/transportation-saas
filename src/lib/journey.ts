@@ -97,14 +97,23 @@ export function progress(route: Route, fix: Point) {
 }
 export const isRoad = (mode: unknown) =>
   /^(road( freight| transport)?|truck(ing)?|last.mile)$/i.test(String(mode).trim())
-export async function requestRoad(base: string, stops: Stop[], signal?: AbortSignal): Promise<Route[]> {
-  if (!base) throw Error('Road routing is not configured.')
+export async function requestRoad(
+  base: string,
+  stops: Stop[],
+  signal?: AbortSignal,
+  token?: string,
+): Promise<Route[]> {
+  if (!base && !token) throw Error('Road routing is not configured.')
   if (stops.length < 2 || stops.some((s) => !point(s))) throw Error('Route coordinates are missing.')
   const root = base.replace(/\/+$/, '').replace(/\/route\/v1\/driving$/, '')
-  const url = new URL(root + '/route/v1/driving/' + stops.map((s) => point(s)!.join(',')).join(';'))
+  const url = new URL(
+    (token ? 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/' : root + '/route/v1/driving/') +
+      stops.map((s) => point(s)!.join(',')).join(';'),
+  )
   if (url.protocol !== 'https:' && !['127.0.0.1', 'localhost'].includes(url.hostname))
     throw Error('The routing provider requires HTTPS.')
   url.search = new URLSearchParams({
+    ...(token ? { access_token: token, exclude: 'ferry', language: 'en' } : {}),
     steps: 'true',
     overview: 'full',
     geometries: 'geojson',
@@ -112,8 +121,9 @@ export async function requestRoad(base: string, stops: Stop[], signal?: AbortSig
   }).toString()
   const resp = await fetch(url, {
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+    cache: 'no-store',
     credentials: 'omit',
-    referrerPolicy: 'no-referrer',
+    referrerPolicy: 'strict-origin-when-cross-origin',
   })
   if (!resp.ok) throw Error('Road routing unavailable. Check the provider and retry.')
   const data = await resp.json()
@@ -149,11 +159,12 @@ export async function requestRoad(base: string, stops: Stop[], signal?: AbortSig
         break
       const steps = leg.steps.map(
         (s: {
-          maneuver: { type: string; modifier?: string; exit?: number }
+          maneuver: { type: string; modifier?: string; exit?: number; instruction?: string }
           name: string
           distance: number
         }) => {
           const m = s.maneuver
+          if (m.instruction) return m.instruction + ' · ' + km(s.distance)
           return [
             m.type.replaceAll('_', ' '),
             m.modifier,

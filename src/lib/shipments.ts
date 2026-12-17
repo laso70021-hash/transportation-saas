@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useApi } from './api'
 import type { Row } from './types'
-import type { Stop } from './journey'
-import { gps } from './journey'
+import { gps, type Stop } from './journey'
+import { useLive } from './live'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 export const trackingPath = (area: string, code: unknown) =>
@@ -72,7 +72,8 @@ export function useShipment(code: string, scope?: string) {
 }
 export function useJourney(s: Row) {
   const { db, session } = useApi()
-  return useQuery({
+  const live = useLive('watch', !closed(s) && s.driver_id ? s.id : undefined, s.driver_id)
+  const query = useQuery({
     queryKey: ['journey', session?.user.id, s.id, s.workspace_id],
     refetchInterval: 15000,
     queryFn: async () => {
@@ -97,15 +98,15 @@ export function useJourney(s: Row) {
         }
       }
       const related = (table: string) => allRows(db!, table, '*', { shipment_id: id })
-      const [events, locations, packages, booking, order, task, proof, itinerary] = await Promise.all([
+      const [events, packages, booking, order, task, proof, itinerary, locations] = await Promise.all([
         related('sl_tracking_events'),
-        related('sl_location_updates'),
         related('sl_shipment_packages'),
         one('sl_bookings', 'id', s.booking_id),
         one('sl_orders', 'id', s.order_id),
         one('sl_delivery_tasks', 'shipment_id', id),
         one('sl_delivery_proofs', 'shipment_id', id),
         plan(),
+        related('sl_location_updates'),
       ])
       const pickups = task?.vehicle_id && task.driver_id ? [] : await related('sl_pickups')
       const pickup = pickups
@@ -116,11 +117,10 @@ export function useJourney(s: Row) {
         one('sl_drivers', 'id', task?.driver_id || s.driver_id || pickup?.driver_id),
         one('sl_clients', 'id', order?.client_id),
       ])
-      const fixes = gps(locations, s)
       events.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
       return {
         events,
-        fixes,
+        recorded: gps(locations, s),
         packages,
         booking,
         order,
@@ -142,5 +142,17 @@ export function useJourney(s: Row) {
       }
     },
   })
+  return {
+    ...query,
+    data: query.data
+      ? {
+          ...query.data,
+          ...live,
+          status:
+            live.status ||
+            (closed(s) ? 'Tracking ended' : s.driver_id ? 'Connecting…' : 'No assigned driver'),
+        }
+      : undefined,
+  }
 }
 export type Journey = NonNullable<ReturnType<typeof useJourney>['data']>

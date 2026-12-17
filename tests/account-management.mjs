@@ -80,7 +80,7 @@ try {
   await login(companyAdmin);await query("select sl_respond_booking($1,'quoted',50000,2,'Quoted transit')",[accepted]);
   await login(customer);await query('select sl_accept_quote($1)',[accepted]);
   check((await query('select status from sl_bookings where id=$1',[accepted])).rows[0].status==='accepted','Assignment, quotation and customer approval persist their status transitions');
-  await login(companyAdmin);await query("select sl_create_booking_shipment($1,50000,'Box',null)",[accepted]);
+  await login(companyAdmin);await query("select sl_create_booking_shipment($1,50000,'Box',now()+interval '1 day')",[accepted]);
   await login(platform);await assert.rejects(query('select sl_cancel_booking($1,$2)',[accepted,'Cannot cancel after shipment creation']));
   check((await query('select status from sl_bookings where id=$1',[accepted])).rows[0].status==='shipment_created','Shipment creation locks the booking against later cancellation');
   const journey=(await query('select id,tracking_number from sl_shipments where booking_id=$1',[accepted])).rows[0];
@@ -92,10 +92,53 @@ try {
   const revision=(await query('select updated_at::text from sl_shipment_plans')).rows[0].updated_at;
   await savePlan([stops[0],{name:'Stop',latitude:1.4,longitude:1.5},stops[1]],revision);
   await assert.rejects(savePlan(stops,revision));
-  await query('insert into sl_location_updates(workspace_id,shipment_id,latitude,longitude) values($1,$2,1.4,1.5)',[a,journey.id]);
+  // Existing integrations can continue writing until the optional socket-only cutover.
+  await query('begin')
+  await query('insert into sl_location_updates(workspace_id,shipment_id,latitude,longitude) values($1,$2,1.4,1.5)',[a,journey.id])
+  await login(customer)
+  assert.equal((await query('select latitude from sl_shipments where id=$1',[journey.id])).rows[0].latitude,1.4)
+  await query('rollback')
+  await login(companyAdmin)
+  const access=async (kind,id)=>(await query('select sl_live_access($1,$2) grant_info',[kind,id])).rows[0].grant_info;
+  assert.equal((await access('dispatch',a)).workspace,a);
+  await login(driver);
+  const linked=await access('driver',a);
+  assert.equal(linked.available,true);
+  await login(companyAdmin);
+  await query('begin');
+  const routeVehicle=(await query("insert into sl_vehicles(workspace_id,plate_number,type,capacity_kg) values($1,'TEST-1','Truck',500) returning id",[a])).rows[0].id;
+  await query("select sl_assign_task('pickup',(select id from sl_pickups where shipment_id=$1),$2,$3)",[journey.id,linked.driver,routeVehicle]);
+  await login(outsider);
+  assert.equal(await access('watch',journey.id),null);
+  assert.equal(await access('driver',a),null);
+  assert.equal(await access('dispatch',a),null);
   await login(customer);
   check((await query('select * from sl_shipment_plans where shipment_id=$1',[journey.id])).rows[0].stops.length===3,'Customer reads the itinerary for the authorized shipment');
-  check((await query('select * from sl_shipments where tracking_number=$1',[journey.tracking_number])).rows[0].latitude===1.4,'Recorded GPS reaches the tracked shipment');
+  check((await access('watch',journey.id)).driver===linked.driver,'Only authorized users can watch the assigned driver');
+  assert.equal(await access('dispatch',a),null);
+  assert.equal((await query('select latitude from sl_shipments where id=$1',[journey.id])).rows[0].latitude,null);
+  if(process.argv.includes('--tracking')){
+    const {runTracking}=await import('./tracking-browser.mjs')
+    const accounts=new Map([['driver',driver],['provider',companyAdmin],['account',customer],['outsider',outsider],['admin',platform]])
+    // Serialize identities on the one local database connection.
+    let tail=Promise.resolve()
+    const authorize=(role,kind,id)=>{
+      const next=tail.then(async()=>{
+        const user=accounts.get(role)
+        if(!user)return null
+        await login(user)
+        return access(kind,id)
+      })
+      tail=next.catch(()=>{})
+      return next
+    }
+    await runTracking({w:a,shipmentId:journey.id,driverId:linked.driver,accounts,authorize})
+    await tail
+    await login(customer)
+    assert.equal((await query('select count(*)::int n from sl_location_updates where shipment_id=$1',[journey.id])).rows[0].n,0)
+    console.log('PASS No socket positions stored')
+  }
+  await query('rollback');await login(customer);
   await assert.rejects(savePlan(stops,revision),/unavailable/);
   await login(otherAdmin);
   await assert.rejects(savePlan(stops,revision),/unavailable/);
@@ -201,4 +244,12 @@ try {
   await login(platform);const bookingBase=(await query('select to_jsonb(t) data from sl_bookings t where id=$1',[full])).rows[0].data;
   await query("select sl_sync_operation($1,'rpc','sl_respond_booking',$2,null,$3)",[crypto.randomUUID(),{booking:full,decision:'quoted',amount:1000,transit_days:2,note:'Offline quote'},bookingBase]);
   check((await query('select status from sl_bookings where id=$1',[full])).rows[0].status==='quoted','Offline status changes run the existing validated workflow');
+  await db.exec('reset role')
+  await db.exec(fs.readFileSync('supabase/optional_socket_only.sql','utf8'))
+  await login(companyAdmin)
+  await assert.rejects(query('insert into sl_location_updates(workspace_id,shipment_id,latitude,longitude) values($1,$2,1.4,1.5)',[a,journey.id]))
+  // Test the guard itself even when the current owner's RLS filters out this row.
+  await db.exec('reset role')
+  await assert.rejects(query('update sl_shipments set latitude=1,longitude=2 where id=$1',[journey.id]),/tracking socket/)
+  console.log('PASS Optional socket-only cutover blocks legacy GPS writes')
 } finally {await db.close()}

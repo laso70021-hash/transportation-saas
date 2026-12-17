@@ -1,3 +1,4 @@
+import { LiveStatus } from '../components/LiveStatus'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -18,7 +19,7 @@ import { useApi, useRows, money } from '../lib/api'
 import { useArea, useCurrentRole } from '../components/Shell'
 import { Badge, Loading, ErrorState } from '../components/Empty'
 import { useJourney, useShipments, trackingPath, closed, allRows } from '../lib/shipments'
-import { dateTime, point } from '../lib/journey'
+import { dateTime } from '../lib/journey'
 import type { Row } from '../lib/types'
 import { ShipmentLink } from '../components/PackageThumbnail'
 import { JourneyMap, useRoad } from './JourneyMap'
@@ -35,7 +36,7 @@ function Preview({ s }: { s: Row }) {
     <>
       <JourneyMap
         compact
-        position={j.fixes.at(-1)?.point || point(s)}
+        position={j.fixes.at(-1)?.point}
         route={road.route}
         plate={j.plate}
         stops={stops}
@@ -45,7 +46,7 @@ function Preview({ s }: { s: Row }) {
         <Truck size={22} />
         <div>
           <b>{j.plate || String(s.tracking_number)}</b>
-          <small>{String(s.status)}</small>
+          <LiveStatus journey={j} />
         </div>
         <div>
           {String(s.origin)}
@@ -86,7 +87,7 @@ export function TrackingPreview({ rows }: { rows: Row[] }) {
   })
   const active = rows.filter((s) => !closed(s)),
     options = active.length ? active : rows
-  const s = options.find((s) => s.id === id) || options.find((s) => point(s)) || options[0]
+  const s = options.find((s) => s.id === id) || options.find((s) => s.driver_id) || options[0]
   return (
     <section className="panel tracking-preview">
       <div className="section-title">

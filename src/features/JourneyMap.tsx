@@ -1,3 +1,5 @@
+import { mapToken, type Zone } from '../lib/maps'
+import 'mapbox-gl/dist/mapbox-gl.css'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import workerURL from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
@@ -15,14 +17,15 @@ export function useRoad(shipment: Row, stops: Stop[]) {
     ? 'Route geometry unavailable for this transport mode.'
     : stops.length < 2
       ? 'Route unavailable. Origin and destination coordinates are required.'
-      : !endpoint
+      : !endpoint && !mapToken
         ? 'Road routing is not configured.'
         : ''
   const q = useQuery({
     queryKey: ['road', shipment.id, endpoint, stops.map(point)],
     enabled: !reason,
-    queryFn: ({ signal }) => requestRoad(endpoint!, stops, signal),
+    queryFn: ({ signal }) => requestRoad(endpoint || '', stops, signal, mapToken),
     staleTime: 300000,
+    gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
   })
@@ -43,6 +46,7 @@ type Props = {
   plate?: string
   route?: Route
   reason?: string
+  zone?: Zone
   compact?: boolean
   children?: React.ReactNode
 }
@@ -60,9 +64,17 @@ const line = (points?: Point[]) => ({
       : [],
 })
 
-export function JourneyMap({ stops, position, plate, route, reason, compact, children }: Props) {
+async function mapLibrary() {
+  if (mapToken) {
+    const box = (await import('mapbox-gl')).default
+    return box as unknown as typeof import('maplibre-gl')
+  }
+  return import('maplibre-gl')
+}
+export function JourneyMap({ stops, position, plate, route, reason, compact, zone, children }: Props) {
   const div = useRef<HTMLDivElement>(null),
     truck = useRef<SVGSVGElement>(null)
+  const activeMap = useRef<MapType | undefined>(undefined)
   const [map, setMap] = useState<MapType>(),
     [error, fail] = useState(''),
     [retry, reset] = useState(0),
@@ -73,9 +85,15 @@ export function JourneyMap({ stops, position, plate, route, reason, compact, chi
   const path = route?.points
   const match = position && route ? progress(route, position) : undefined
   function center() {
-    if (!map) return
+    if (!map || activeMap.current !== map) return
     const coords = [...(path || []), ...stops.map(point), position].filter((p): p is Point => !!p)
     if (!coords.length) return
+    if (zone && !path)
+      for (const feature of zone.features)
+        for (const p of feature.geometry.type === 'Polygon'
+          ? feature.geometry.coordinates.flat()
+          : feature.geometry.coordinates.flat(2))
+          coords.push([p[0], p[1]])
     const [w, s, e, n] = coords.reduce(
       ([w, s, e, n], [x, y]) => [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)],
       [180, 90, -180, -90],
@@ -98,43 +116,46 @@ export function JourneyMap({ stops, position, plate, route, reason, compact, chi
     let m: MapType | undefined,
       disposed = false
     fail('')
-    import('maplibre-gl')
+    mapLibrary()
       .then((lib) => {
         if (disposed) return
-        lib.setWorkerUrl(workerURL)
+        if (!mapToken) lib.setWorkerUrl(workerURL)
         const node = div.current!
         m = new lib.Map({
+          ...(mapToken ? { accessToken: mapToken, logoPosition: 'bottom-left' as const } : {}),
           container: node,
           attributionControl: false,
           center: position || point(stops[0])!,
           zoom: 10,
           scrollZoom: false,
-          style: {
-            version: 8,
-            sources: {
-              osm: {
-                type: 'raster',
-                tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-                tileSize: 256,
-                maxzoom: 19,
-                attribution:
-                  '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>',
-              },
-            },
-            layers: [
-              {
-                id: 'streets',
-                type: 'raster',
-                source: 'osm',
-                paint: {
-                  'raster-saturation': -0.92,
-                  'raster-brightness-min': 0.96,
-                  'raster-brightness-max': 0.025,
-                  'raster-contrast': 0.14,
+          style: mapToken
+            ? 'mapbox://styles/mapbox/dark-v11'
+            : {
+                version: 8,
+                sources: {
+                  osm: {
+                    type: 'raster',
+                    tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+                    tileSize: 256,
+                    maxzoom: 19,
+                    attribution:
+                      '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>',
+                  },
                 },
+                layers: [
+                  {
+                    id: 'streets',
+                    type: 'raster',
+                    source: 'osm',
+                    paint: {
+                      'raster-saturation': -0.92,
+                      'raster-brightness-min': 0.96,
+                      'raster-brightness-max': 0.025,
+                      'raster-contrast': 0.14,
+                    },
+                  },
+                ],
               },
-            ],
-          },
         })
         m.addControl(new lib.NavigationControl({ showCompass: false }), 'top-right')
         m.addControl(new lib.AttributionControl({ compact: true }), 'bottom-right')
@@ -143,6 +164,13 @@ export function JourneyMap({ stops, position, plate, route, reason, compact, chi
         })
         m.on('style.load', () => {
           if (disposed || !m || m.getSource('plan')) return
+          m.addSource('area', { type: 'geojson', data: line() })
+          m.addLayer({
+            id: 'coverage',
+            source: 'area',
+            type: 'fill',
+            paint: { 'fill-color': '#8B5CF6', 'fill-opacity': 0.23, 'fill-outline-color': '#b197ff' },
+          })
           for (const id of ['plan', 'covered']) {
             m.addSource(id, { type: 'geojson', data: line() })
             m.addLayer({
@@ -153,6 +181,7 @@ export function JourneyMap({ stops, position, plate, route, reason, compact, chi
               paint: { 'line-width': 5, 'line-color': id === 'plan' ? '#8B5CF6' : '#22C55E' },
             })
           }
+          activeMap.current = m
           setMap(m)
         })
       })
@@ -161,31 +190,37 @@ export function JourneyMap({ stops, position, plate, route, reason, compact, chi
       })
     return () => {
       disposed = true
+      activeMap.current = undefined
       setMap(undefined)
       m?.remove()
     }
   }, [visible, retry])
   useEffect(() => {
-    if (!map || !div.current) return
+    if (!map || activeMap.current !== map || !div.current) return
     const observer = new ResizeObserver(() => {
+      if (activeMap.current !== map) return
       map.resize()
       center()
     })
     observer.observe(div.current)
     center()
     return () => observer.disconnect()
-  }, [map, path, fixedKey, full, gpsKey])
+  }, [map, path, fixedKey, full, !!position, zone])
   useEffect(() => {
-    if (!map) return
+    if (!map || activeMap.current !== map) return
+    if (position && !map.getBounds().contains(position)) center()
     ;(map.getSource('plan') as GeoJSONSource)?.setData(line(path))
     ;(map.getSource('covered') as GeoJSONSource)?.setData(line(match?.completed))
   }, [map, path, gpsKey])
   useEffect(() => {
-    if (!map) return
+    if (map && map === activeMap.current) (map.getSource('area') as GeoJSONSource)?.setData(zone || line())
+  }, [map, zone])
+  useEffect(() => {
+    if (!map || activeMap.current !== map) return
     const clean: Array<() => void> = []
     let active = true
-    import('maplibre-gl').then(({ Marker, Popup }) => {
-      if (!active) return
+    mapLibrary().then(({ Marker, Popup }) => {
+      if (!active || map !== activeMap.current) return
       function add(xy: Point, title: string, kind: string, index?: number) {
         const el = document.createElement('button')
         el.type = 'button'
@@ -266,7 +301,7 @@ export function JourneyMap({ stops, position, plate, route, reason, compact, chi
       ) : (
         <div className="no-fix">
           <MapPinOff size={23} />
-          <strong>No GPS position recorded</strong>
+          <strong>No live GPS signal</strong>
           <span>{reason || 'Route coordinates unavailable.'}</span>
         </div>
       )}
